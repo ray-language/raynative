@@ -1,0 +1,88 @@
+// Renders the app icon: a blue tile (a diagonal gradient, full bleed: iOS and Android mask it
+// themselves) with a white phone screen sketch — a nav bar on top, three list rows and a tab
+// bar with three dots at the bottom. assets/icon.png (1024) for the bundles.
+//
+//   make icon
+//
+// Drawn in a 1024 × 1024 space, 3 × 3 samples per pixel for smooth edges.
+
+import std/fs;
+import std/image;
+
+const SS: int = 3;
+
+fn in_rect(x: float, y: float, x0: float, y0: float, x1: float, y1: float) -> bool {
+    x >= x0 && x <= x1 && y >= y0 && y <= y1
+}
+
+fn in_circle(x: float, y: float, cx: float, cy: float, r: float) -> bool {
+    (x - cx) * (x - cx) + (y - cy) * (y - cy) < r * r
+}
+
+/// 1.0 = white, 0.5 = translucent white, 0.0 = background.
+fn shade(x: float, y: float) -> float {
+    // The nav bar and the tab bar: solid.
+    if (in_rect(x, y, 232.0, 200.0, 792.0, 300.0)) {
+        return 1.0;
+    }
+    if (in_rect(x, y, 232.0, 724.0, 792.0, 824.0)) {
+        // Three dots on the tab bar, cut out.
+        for cx in [372.0, 512.0, 652.0] {
+            if (in_circle(x, y, cx, 774.0, 24.0)) {
+                return 0.0;
+            }
+        }
+        return 1.0;
+    }
+    // Three list rows, translucent.
+    for y0 in [350.0, 470.0, 590.0] {
+        if (in_rect(x, y, 232.0, y0, 792.0, y0 + 80.0)) {
+            return 0.55;
+        }
+    }
+    0.0
+}
+
+fn render(size: int) -> image.Image {
+    let scale = 1024.0 / (size as float);
+    var px: [int] = [];
+    for py in 0..size {
+        for qx in 0..size {
+            var cover = 0.0;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let x = ((qx as float) + ((sx as float) + 0.5) / (SS as float)) * scale;
+                    let y = ((py as float) + ((sy as float) + 0.5) / (SS as float)) * scale;
+                    cover = cover + shade(x, y);
+                }
+            }
+            let w = cover / ((SS * SS) as float);
+            // Background: from #4dabf7 (top left) to #1864ab (bottom right).
+            let t = ((qx + py) as float) / ((2 * size) as float);
+            let br = 77.0 + (24.0 - 77.0) * t;
+            let bg = 171.0 + (100.0 - 171.0) * t;
+            let bb = 247.0 + (171.0 - 247.0) * t;
+            px.push((br + (255.0 - br) * w) as int);
+            px.push((bg + (255.0 - bg) * w) as int);
+            px.push((bb + (255.0 - bb) * w) as int);
+            px.push(255);
+        }
+    }
+    image.Image { width: size, height: size, pixels: bytes_of(px) }
+}
+
+fn main() -> int {
+    let png = match (image.encode_png(render(1024))) {
+        Result.Ok(p) => p,
+        Result.Err(e) => {
+            eprint("make-icon: ${e}");
+            return 1;
+        },
+    };
+    if let Result.Err(e) = fs.write_file_bytes("assets/icon.png", png) {
+        eprint("make-icon: ${e}");
+        return 1;
+    }
+    print("wrote assets/icon.png");
+    0
+}

@@ -1,0 +1,167 @@
+// The app's five sections and what the SYSTEM bars show for each: the tab bar (ui.tab_bar) and
+// the navigation bar (ui.nav_bar). Pure: the main loop hands these to std/ui; the tests read
+// them without a window.
+
+import std/ui;
+from std/ui import MenuItem, NavBar, TabItem;
+
+pub const BARS: string = "bars";
+
+pub const DIALOGS: string = "dialogs";
+
+pub const MENUS: string = "menus";
+
+pub const SYSTEM: string = "system";
+
+pub const ALERTS: string = "alerts";
+
+/// The tags in tab order.
+pub const ORDER: [string] = ["bars", "dialogs", "menus", "system", "alerts"];
+
+/// The colors the page can search in the Barras section (the nav bar's search field filters it).
+pub const COLORS: [string] = [
+    "Rojo",
+    "Naranja",
+    "Amarillo",
+    "Verde",
+    "Menta",
+    "Turquesa",
+    "Cian",
+    "Azul",
+    "Índigo",
+    "Morado",
+    "Rosa",
+    "Marrón",
+    "Gris"
+];
+
+pub fn title(tag: string) -> string {
+    match (tag) {
+        "bars" => "Barras",
+        "dialogs" => "Diálogos",
+        "menus" => "Menús",
+        "system" => "Sistema",
+        "alerts" => "Avisos",
+        _ => "RayNative",
+    }
+}
+
+fn icon(tag: string) -> string {
+    match (tag) {
+        "bars" => "sf:rectangle.split.3x1",
+        "dialogs" => "sf:exclamationmark.bubble",
+        "menus" => "sf:filemenu.and.selection",
+        "system" => "sf:iphone.gen3",
+        "alerts" => "sf:bell.badge",
+        _ => "sf:circle",
+    }
+}
+
+pub fn is_section(tag: string) -> bool {
+    ORDER.contains(tag)
+}
+
+/// The tab bar; `badge` goes on Avisos ("" = none).
+pub fn tabs(badge: string) -> [TabItem] {
+    var out: [TabItem] = [];
+    for tag in ORDER {
+        var t = ui.tab(tag, title(tag), icon(tag));
+        if (tag == ALERTS) {
+            t.badge = badge;
+        }
+        out.push(t);
+    }
+    out
+}
+
+fn button(tag: string, label: string, sf: string) -> MenuItem {
+    var it = ui.item(tag, label, "");
+    it.icon = sf;
+    it
+}
+
+/// The nav bar of a section. `detail` = the Barras section is showing its detail page (back
+/// button, small title); `large` = large titles on.
+pub fn nav(tag: string, detail: bool, large: bool) -> NavBar {
+    if (tag == BARS && detail) {
+        var bar = ui.nav("Detalle");
+        bar.back = true;
+        bar.large_title = false;
+        bar.trailing = [button("nav:done", "Listo", "")];
+        return bar;
+    }
+    var bar = ui.nav(title(tag));
+    bar.large_title = large;
+    if (tag == BARS) {
+        bar.has_search = true;
+        bar.search = "Buscar colores";
+        bar.leading = [
+            button(
+                "nav:large",
+                if (large) { "Título pequeño" } else { "Título grande" },
+                "sf:textformat.size"
+            )
+        ];
+        bar.trailing = [
+            button("nav:add", "Añadir", "sf:plus"),
+            ui.submenu(
+                "Más",
+                [
+                    button("nav:sort-az", "Ordenar A–Z", "sf:arrow.up"),
+                    button("nav:sort-za", "Ordenar Z–A", "sf:arrow.down"),
+                    button("nav:reset", "Restablecer", "sf:arrow.counterclockwise")
+                ]
+            )
+        ];
+    } else if (tag == DIALOGS) {
+        bar.trailing = [button("nav:info", "Acerca de", "sf:info.circle")];
+    } else if (tag == SYSTEM) {
+        bar.trailing = [
+            ui.submenu(
+                "Apariencia",
+                [
+                    button("nav:appearance:system", "Sistema", "sf:circle.lefthalf.filled"),
+                    button("nav:appearance:light", "Clara", "sf:sun.max"),
+                    button("nav:appearance:dark", "Oscura", "sf:moon")
+                ]
+            )
+        ];
+    }
+    bar
+}
+
+/// The system menu the Menús section opens (ui.popup_menu_at): icons, a check mark, a
+/// disabled item, a separator and a submenu. `checked` = whether "Favorito" is checked.
+pub fn demo_menu(checked: bool) -> [MenuItem] {
+    var fav = button("menu:fav", "Favorito", "sf:star");
+    fav.checked = checked;
+    var off = button("menu:off", "Desactivado", "sf:nosign");
+    off.enabled = false;
+    [
+        button("menu:copy", "Copiar", "sf:doc.on.doc"),
+        button("menu:share", "Compartir…", "sf:square.and.arrow.up"),
+        fav,
+        off,
+        ui.separator(),
+        ui.submenu(
+            "Mover a",
+            [
+                button("menu:move:inbox", "Entrada", "sf:tray"),
+                button("menu:move:archive", "Archivo", "sf:archivebox")
+            ]
+        ),
+        button("menu:delete", "Eliminar", "sf:trash")
+    ]
+}
+
+/// The colors whose name contains `q` (case-insensitive), in the given order.
+pub fn filter(colors: [string], q: string) -> [string] {
+    let needle = q.trim().to_lower();
+    var out: [string] = [];
+    for c in colors {
+        if (needle == "" || c.to_lower().contains(needle)) {
+            out.push(c);
+        }
+    }
+    out
+}

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RayNative</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!-- Shown only where the system nav bar is not available (desktop, browser, old shell). -->
+<header id="own-nav" class="own-nav" hidden>
+  <button id="own-back" class="link" hidden>‹ Atrás</button>
+  <h1 id="own-title">Barras</h1>
+  <input id="own-search" type="search" placeholder="Buscar colores" hidden>
+</header>
+
+<main>
+  <!-- ===== Barras ===== -->
+  <section class="view" data-view="bars">
+    <div class="card" id="bars-list-card">
+      <p class="hint">La barra de navegación y la de pestañas son las del sistema. Busca en la barra de arriba, usa «+» o el menú «Más».</p>
+      <ul class="list" id="colors"></ul>
+    </div>
+    <div class="card">
+      <button class="row" id="btn-detail">Abrir detalle <span class="chev">›</span></button>
+      <button class="row" id="btn-badge">Poner un badge en «Avisos»</button>
+      <button class="row" id="btn-hide-tabs">Ocultar la barra de pestañas</button>
+    </div>
+    <div class="card detail" id="detail" hidden>
+      <h2>Detalle</h2>
+      <p>La barra muestra el botón «atrás» del sistema y un botón «Listo». Cualquiera de los dos vuelve a la lista.</p>
+    </div>
+  </section>
+
+  <!-- ===== Diálogos ===== -->
+  <section class="view" data-view="dialogs" hidden>
+    <div class="card">
+      <p class="hint">Alertas del sistema (<code>ui.alert</code>, <code>confirm</code>, <code>message</code>, <code>message_styled</code>).</p>
+      <button class="row" data-op="alert">Alerta de un botón</button>
+      <button class="row" data-op="confirm">Confirmación (Borrar / Cancelar)</button>
+      <button class="row" data-op="message">Mensaje de tres botones</button>
+      <button class="row" data-op="styled" data-style="warning">Con estilo «warning»</button>
+      <button class="row" data-op="styled" data-style="error">Con estilo «error»</button>
+    </div>
+    <div class="card"><p>Respuesta: <b id="dialog-answer">—</b></p></div>
+  </section>
+
+  <!-- ===== Menús ===== -->
+  <section class="view" data-view="menus" hidden>
+    <div class="card">
+      <p class="hint">El menú del sistema (<code>ui.popup_menu_at</code>) anclado al botón: iconos, una marca, un elemento desactivado, un separador y un submenú.</p>
+      <div class="center"><button class="pill" id="btn-menu">Abrir menú</button></div>
+    </div>
+    <div class="card">
+      <p>Elegido: <b id="menu-choice">—</b></p>
+      <p>Favorito: <b id="menu-fav">no</b></p>
+    </div>
+    <div class="card right"><button class="pill" id="btn-menu-2">Otro ancla ⋯</button></div>
+  </section>
+
+  <!-- ===== Sistema ===== -->
+  <section class="view" data-view="system" hidden>
+    <div class="card">
+      <h3>Hápticos</h3>
+      <div class="grid" id="haptics"></div>
+    </div>
+    <div class="card">
+      <h3>Compartir y portapapeles</h3>
+      <input id="share-text" value="Hecho con raylang: https://github.com/ray-language">
+      <button class="row" id="btn-share">Hoja de compartir</button>
+      <button class="row" id="btn-copy">Copiar al portapapeles</button>
+      <button class="row" id="btn-paste">Leer el portapapeles</button>
+      <p class="small">Portapapeles: <span id="clip">—</span></p>
+    </div>
+    <div class="card">
+      <h3>Archivos y enlaces</h3>
+      <button class="row" id="btn-pick">Elegir archivos…</button>
+      <ul class="list small" id="picked"></ul>
+      <button class="row" id="btn-url">Abrir github.com/ray-language</button>
+    </div>
+    <div class="card">
+      <h3>Apariencia</h3>
+      <div class="seg" id="appearance">
+        <button data-mode="system" class="on">Sistema</button><button data-mode="light">Clara</button><button data-mode="dark">Oscura</button>
+      </div>
+      <p class="small">Reducir transparencia: <b id="transparency">—</b></p>
+    </div>
+  </section>
+
+  <!-- ===== Avisos ===== -->
+  <section class="view" data-view="alerts" hidden>
+    <div class="card">
+      <h3>Notificaciones</h3>
+      <button class="row" id="btn-perm">Pedir permiso</button>
+      <button class="row" id="btn-now">Notificar ahora</button>
+      <button class="row" id="btn-later">Notificar en 10 s (sal de la app)</button>
+      <p class="small">Cada aviso suma un badge en la pestaña; al volver a «Avisos» se borra.</p>
+    </div>
+    <div class="card">
+      <h3>Llavero</h3>
+      <input id="secret" placeholder="Un secreto" value="s3cr3t-raylang">
+      <div class="grid three">
+        <button id="btn-key-set">Guardar</button><button id="btn-key-get">Leer</button><button id="btn-key-del">Borrar</button>
+      </div>
+      <p class="small">Llavero: <b id="key">—</b></p>
+    </div>
+  </section>
+
+  <div class="card log">
+    <h3>Registro <span class="small muted" id="platform"></span></h3>
+    <ol id="log"></ol>
+  </div>
+</main>
+
+<!-- Shown only where the system tab bar is not available. -->
+<nav id="own-tabs" class="own-tabs" hidden>
+  <button data-tab="bars">Barras</button><button data-tab="dialogs">Diálogos</button><button data-tab="menus">Menús</button><button data-tab="system">Sistema</button><button data-tab="alerts">Avisos</button>
+</nav>
+<script src="app.js"></script>
+</body>
+</html>

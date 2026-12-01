@@ -1,0 +1,10 @@
+.ray-deps/
+node_modules/
+RayNative.app/
+RayNative-ios/
+RayNative-android/
+RayNative-dev-ios/
+RayNative-dev-android/
+.ray-dev
+.make-icon
+.DS_Store

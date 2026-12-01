@@ -1,0 +1,29 @@
+[package]
+name = "raynative"
+version = "0.1.0"
+license = "Apache-2.0"
+# The toolchain this app was built and measured with: the mobile system controls of
+# 1.27.117 (std/keychain on iOS) and 1.27.120 (tab bar, nav bar, alerts, system menu, share).
+raylang = "1.27.121"
+
+# The page (www/) is plain HTML served by the process over ray://app; every native control is
+# driven from the raylang program.
+[native]
+embed = ["www"]
+
+[app]
+name = "RayNative"
+id = "org.raylang.raynative"
+icon = "assets/icon.png"
+copyright = "© 2026 Rayala"
+
+[ios]
+background = "#f2f2f7"
+background_dark = "#000000"
+# Keychain Services needs a signed app: put your team in RayNative-ios/App.xcconfig
+# (`DEVELOPMENT_TEAM = …`, kept by `ray bundle --ios`) or in `[ios] development_team` locally.
+devices = ["iphone"]
+
+[android]
+# The system tab bar on Android comes from Material Components (opt-in).
+material = true

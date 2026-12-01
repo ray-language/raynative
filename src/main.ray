@@ -1,0 +1,97 @@
+// RayNative: a tour of raylang's SYSTEM controls on the phone — the tab bar and the navigation
+// bar (with search, a back button and a button with a menu), the alerts, the anchored system
+// menu, the share sheet, haptics, the clipboard, the document picker, the keychain and
+// notifications. The page (www/) is plain HTML served over ray://app; it asks through
+// `window.ray.request` (api.ray) and receives the system's events through `ui.eval_js`.
+//
+//   ray run                 the app (on the desktop the system bars answer Err: the page shows
+//                           its own)
+//   ray run -- --check      opens, checks the page boots, exits 0/1
+
+import std/time;
+import std/ui;
+import api;
+
+fn page_url() -> Result<string, string> {
+    let url = ui.app_url("app://index.html");
+    if (url.starts_with("ray://")) {
+        let files = ui.mount_embed_at("", "www")?;
+        if (files == 0) {
+            return Result.Err("no embedded page under www/");
+        }
+    }
+    Result.Ok(url)
+}
+
+fn main() -> int {
+    match (run(args().contains("--check"))) {
+        Result.Ok(code) => code,
+        Result.Err(e) => {
+            eprint("raynative: " + e);
+            1
+        },
+    }
+}
+
+/// Delivers the queued events to the page (`window.onNative(event)`).
+fn flush(app: api.App) {
+    for ev in api.drain(
+        app
+    ) {
+        if let Result.Err(err) = ui.eval_js(app.window, "window.onNative && window.onNative(" + ev + ")") {
+            eprint("raynative: eval_js: " + err);
+        }
+    }
+}
+
+fn run(check: bool) -> Result<int, string> {
+    let url = page_url()?;
+    var o = ui.options(420, 820);
+    o.min_width = 340;
+    o.min_height = 560;
+    let window = ui.open_with("RayNative", url, o)?;
+    let app = api.new_app(window, true);
+    api.refresh_bars(app);
+    eprint(
+        "raynative: ${platform()} · tab bar ${app.native_tabs} · nav bar ${app.native_nav} ${app.bar_error}"
+    );
+
+    let started = time.now();
+    while (true) {
+        if (check && time.now() - started > 20000) {
+            eprint("raynative: the page did not answer in 20 s");
+            return Result.Ok(1);
+        }
+        let e = match (ui.next_event_timeout(1000)?) {
+            Option.Some(e) => e,
+            Option.None => continue,
+        };
+        if (e.kind == "closed" && (e.window == window || e.window == 0)) {
+            return Result.Ok(0);
+        }
+        if (e.kind == "message") {
+            if let Option.Some(req) = ui.as_request(e) {
+                let reply = api.handle(app, req.1);
+                let target = if (e.window == 0) { window } else { e.window };
+                if let Result.Err(err) = ui.reply_json(target, req.0, reply) {
+                    eprint("raynative: reply: " + err);
+                }
+                flush(app);
+                if (check && req.1.contains("\"op\":\"boot\"")) {
+                    print("check ok: the page booted");
+                    close(window);
+                    return Result.Ok(0);
+                }
+            }
+            continue;
+        }
+        if (api.on_event(app, e)) {
+            flush(app);
+            continue;
+        }
+        if (e.kind == "lifecycle" || e.kind == "focused") {
+            eprint("raynative: ${e.kind} ${e.tag}");
+        }
+    }
+    Result.Ok(0)
+}

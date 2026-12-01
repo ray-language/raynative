@@ -1,0 +1,501 @@
+// The page ↔ program protocol over `window.ray.request({op, …})`, and what the program does with
+// the SYSTEM controls' events. Every reply is JSON: `{ok: true, …}` or `{ok: false, error}` (in
+// Spanish: the page shows it in its log).
+//
+//   boot                          the section, the colors, which native bars took, the platform
+//   select {section}              the page's own tab bar (where the system one is not available)
+//   detail                        Barras → its detail page (the nav bar gets a back button)
+//   haptic {kind}                 ui.haptic
+//   alert · confirm · message · styled {style}   the system alerts (ui.alert/confirm/message…)
+//   menu {x, y}                   the system menu anchored at the button (ui.popup_menu_at)
+//   share {text}                  the share sheet (ui.share)
+//   clip_write {text} · clip_read the clipboard
+//   open_url {url}                the system browser
+//   pick                          the document picker (ui.pick_files); answers names and sizes
+//   appearance {mode}             native bars and alerts follow system/light/dark
+//   badge {n} · hide_tabs {hidden}  the tab bar's badge on Avisos, hide/show the bar
+//   key_set {secret} · key_get · key_delete   std/keychain
+//   notify_permission · notify_now · notify_later   std/notify
+//
+// What the system bars and menus emit (`tab`, `nav`, `back`, `search`, `menu`, …) goes through
+// `on_event`, which updates the state and queues a JSON event for the page in `outbox`; the main
+// loop delivers those with `ui.eval_js`.
+//
+// `system = false` (the tests) keeps the keychain in memory and does not ask for permissions:
+// the headless backend would otherwise reach the Mac's real keychain.
+
+import std/fs;
+import std/json;
+import std/keychain;
+import std/notify;
+import std/ui;
+import sections;
+from std/ui import UiEvent;
+
+pub const VERSION: string = "0.1.0";
+
+const KEY_SERVICE: string = "org.raylang.raynative";
+
+const KEY_ACCOUNT: string = "demo";
+
+pub struct App {
+    window: int,
+    system: bool,
+    section: string,
+    detail: bool,
+    large: bool,
+    fav: bool,
+    badge: int,
+    tabs_hidden: bool,
+    colors: [string],
+    query: string,
+    /// Whether the system accepted each bar (false on the desktop or an old shell).
+    native_tabs: bool,
+    native_nav: bool,
+    bar_error: string,
+    /// JSON events for the page, oldest first.
+    outbox: [string],
+    /// The keychain when `system` is false.
+    fake_key: Option<string>,
+    notices: int,
+}
+
+pub fn new_app(window: int, system: bool) -> App {
+    App {
+        window: window,
+        system: system,
+        section: sections.BARS,
+        detail: false,
+        large: true,
+        fav: false,
+        badge: 0,
+        tabs_hidden: false,
+        colors: sections.COLORS,
+        query: "",
+        native_tabs: false,
+        native_nav: false,
+        bar_error: "",
+        outbox: [],
+        fake_key: Option.None,
+        notices: 0
+    }
+}
+
+fn badge_text(n: int) -> string {
+    if (n <= 0) { "" } else { "${n}" }
+}
+
+/// Hands the current section to the system bars; remembers whether they took.
+pub fn refresh_bars(app: App) {
+    match (ui.tab_bar(app.window, sections.tabs(badge_text(app.badge)), app.section)) {
+        Result.Ok(_) => app.native_tabs = true,
+        Result.Err(e) => {
+            app.native_tabs = false;
+            app.bar_error = e;
+        },
+    }
+    match (ui.nav_bar(app.window, sections.nav(app.section, app.detail, app.large))) {
+        Result.Ok(_) => app.native_nav = true,
+        Result.Err(e) => {
+            app.native_nav = false;
+            app.bar_error = e;
+        },
+    }
+}
+
+fn push(app: App, ev: json.Obj) {
+    app.outbox.push(ev.render());
+}
+
+fn note(app: App, text: string) {
+    push(app, json.obj().field("kind", "log").field("text", text));
+}
+
+fn colors_json(app: App) -> json.Arr {
+    var a = json.arr();
+    for c in sections.filter(app.colors, app.query) {
+        a = a.item(c);
+    }
+    a
+}
+
+fn view_json(app: App) -> json.Obj {
+    json.obj()
+        .field("section", app.section)
+        .field("title", sections.title(app.section))
+        .field("detail", app.detail)
+        .field("large", app.large)
+        .field("colors", colors_json(app))
+        .field("query", app.query)
+        .field("badge", app.badge)
+        .field("tabs_hidden", app.tabs_hidden)
+}
+
+fn push_view(app: App) {
+    push(app, view_json(app).field("kind", "view"));
+}
+
+fn select(app: App, tag: string) {
+    app.section = tag;
+    app.detail = false;
+    if (tag == sections.ALERTS) {
+        app.badge = 0;
+    }
+    refresh_bars(app);
+    push_view(app);
+}
+
+fn sort_colors(app: App, desc: bool) {
+    // `sort` returns a new array.
+    let asc = app.colors.sort();
+    if (!desc) {
+        app.colors = asc;
+        return;
+    }
+    var c: [string] = [];
+    var i = asc.len() - 1;
+    while (i >= 0) {
+        c.push(asc[i]);
+        i = i - 1;
+    }
+    app.colors = c;
+}
+
+fn set_appearance(app: App, mode: string) -> Result<int, string> {
+    let r = ui.set_appearance(app.window, mode);
+    let _r0 = ui.set_appearance(0, mode);
+    r
+}
+
+fn share_text(app: App, text: string) -> Result<int, string> {
+    ui.share(app.window, text, [])
+}
+
+/// A system event (tab bar, nav bar, menus, appearance): update the state, queue what the page
+/// must show. Returns false for kinds this module does not handle.
+pub fn on_event(app: App, e: UiEvent) -> bool {
+    let kind = e.kind;
+    let tag = e.tag;
+    if (kind == "tab") {
+        if (sections.is_section(tag)) {
+            select(app, tag);
+        }
+        return true;
+    }
+    if (kind == "back") {
+        app.detail = false;
+        refresh_bars(app);
+        push_view(app);
+        note(app, "nav bar: atrás");
+        return true;
+    }
+    if (kind == "search") {
+        app.query = tag;
+        push_view(app);
+        return true;
+    }
+    if (kind == "reduce_transparency") {
+        push(app, json.obj().field("kind", "transparency").field("reduce", tag == "true"));
+        return true;
+    }
+    if (kind == "nav") {
+        note(app, "nav bar: ${tag}");
+        if (tag == "nav:large") {
+            app.large = !app.large;
+            refresh_bars(app);
+        } else if (tag == "nav:sort-az") {
+            sort_colors(app, false);
+        } else if (tag == "nav:sort-za") {
+            sort_colors(app, true);
+        } else if (tag == "nav:reset") {
+            app.colors = sections.COLORS;
+            app.query = "";
+        } else if (tag == "nav:add") {
+            app.colors.push("Color ${app.colors.len() + 1}");
+        } else if (tag == "nav:done") {
+            app.detail = false;
+            refresh_bars(app);
+        } else if (tag == "nav:info") {
+            let _a = ui.alert(
+                "RayNative ${VERSION}",
+                "Los controles nativos de raylang en el teléfono (${platform()})."
+            );
+        } else if (tag.starts_with("nav:appearance:")) {
+            let mode = tag.substring(15, tag.len());
+            if let Result.Err(err) = set_appearance(app, mode) {
+                note(app, "apariencia: ${err}");
+            }
+            push(app, json.obj().field("kind", "appearance").field("mode", mode));
+        }
+        push_view(app);
+        return true;
+    }
+    if (kind == "menu") {
+        note(app, "menú del sistema: ${tag}");
+        if (tag == "menu:fav") {
+            app.fav = !app.fav;
+        } else if (tag == "menu:share") {
+            if let Result.Err(err) = share_text(app, "Hecho con raylang: https://github.com/ray-language") {
+                note(app, "compartir: ${err}");
+            }
+        } else if (tag == "menu:copy") {
+            let _c = ui.clipboard_write("Copiado desde el menú del sistema de RayNative");
+        }
+        push(app, json.obj().field("kind", "menu").field("tag", tag).field("fav", app.fav));
+        return true;
+    }
+    false
+}
+
+// ---- requests ----
+
+fn ok() -> json.Obj {
+    json.obj().field("ok", true)
+}
+
+fn fail(msg: string) -> string {
+    json.obj().field("ok", false).field("error", msg).render()
+}
+
+fn need_string(req: json.Json, key: string) -> Result<string, string> {
+    json.get_string(req, key).ok_or("falta «${key}»")
+}
+
+fn answer(r: Result<int, string>, what: string) -> Result<string, string> {
+    match (r) {
+        Result.Ok(_) => Result.Ok(ok().render()),
+        Result.Err(e) => Result.Err("${what}: ${e}"),
+    }
+}
+
+pub fn handle(app: App, body: string) -> string {
+    match (dispatch(app, body)) {
+        Result.Ok(s) => s,
+        Result.Err(e) => fail(e),
+    }
+}
+
+fn picked_json(paths: [string]) -> json.Arr {
+    var a = json.arr();
+    for p in paths {
+        let parts = p.split("/");
+        let name = parts[parts.len() - 1];
+        let size = fs.file_size(p).unwrap_or(-1);
+        a = a.item(json.obj().field("name", name).field("size", size));
+        // The picker hands COPIES inside the sandbox: this demo only reads their size.
+        let _rm = fs.remove_file(p);
+    }
+    a
+}
+
+fn key_get(app: App) -> Result<Option<string>, string> {
+    if (!app.system) {
+        return Result.Ok(app.fake_key);
+    }
+    keychain.get(KEY_SERVICE, KEY_ACCOUNT)
+}
+
+fn dispatch(app: App, body: string) -> Result<string, string> {
+    let req = json.parse(body).map_err(fn(e: string) -> string { "petición inválida: ${e}" })?;
+    let op = need_string(req, "op")?;
+    match (op) {
+        "boot" => {
+            refresh_bars(app);
+            Result.Ok(ok()
+                .field("version", VERSION)
+                .field("platform", platform())
+                .field("native_tabs", app.native_tabs)
+                .field("native_nav", app.native_nav)
+                .field("bar_error", app.bar_error)
+                .field("reduce_transparency", ui.reduce_transparency())
+                .field("fav", app.fav)
+                .field("view", view_json(app))
+                .render())
+        },
+        "select" => {
+            let tag = need_string(req, "section")?;
+            if (!sections.is_section(tag)) {
+                return Result.Err("sección desconocida: ${tag}");
+            }
+            select(app, tag);
+            app.outbox = [];
+            Result.Ok(ok().field("view", view_json(app)).render())
+        },
+        "detail" => {
+            app.detail = true;
+            refresh_bars(app);
+            Result.Ok(ok().field("view", view_json(app)).render())
+        },
+        "search" => {
+            // The page's own field, where the system nav bar is not available.
+            app.query = json.get_string(req, "q").unwrap_or("");
+            Result.Ok(ok().field("view", view_json(app)).render())
+        },
+        "haptic" => {
+            let kind = need_string(req, "kind")?;
+            answer(ui.haptic(kind), "háptico")
+        },
+        "alert" => {
+            let r = ui.alert(
+                "Alerta del sistema",
+                "Un solo botón: UIAlertController en iOS, AlertDialog en Android."
+            );
+            match (r) {
+                Result.Ok(i) => Result.Ok(ok().field("answer", "botón ${i}").render()),
+                Result.Err(e) => Result.Err("alerta: ${e}"),
+            }
+        },
+        "confirm" => {
+            match (ui.confirm(
+                "¿Borrar la nota?",
+                "Esta acción no se puede deshacer.",
+                "Borrar",
+                "Cancelar"
+            )) {
+                Result.Ok(yes) => Result.Ok(ok().field("answer", if (yes) { "Borrar" } else { "Cancelar" }).render()),
+                Result.Err(e) => Result.Err("confirmación: ${e}"),
+            }
+        },
+        "message" => {
+            let buttons = ["Guardar", "No guardar", "Cancelar"];
+            match (ui.message(
+                "¿Guardar los cambios?",
+                "Tres botones: el último es el de cancelar.",
+                buttons
+            )) {
+                Result.Ok(i) => {
+                    let label = if (i >= 0 && i < buttons.len()) { buttons[i] } else { "?" };
+                    Result.Ok(ok().field("answer", "${label} (${i})").render())
+                },
+                Result.Err(e) => Result.Err("mensaje: ${e}"),
+            }
+        },
+        "styled" => {
+            let style = json.get_string(req, "style").unwrap_or("warning");
+            match (ui.message_styled(
+                "Estilo «${style}»",
+                "En iOS y Android el estilo no cambia el aspecto.",
+                style,
+                ["Entendido"]
+            )) {
+                Result.Ok(i) => Result.Ok(ok().field("answer", "botón ${i}").render()),
+                Result.Err(e) => Result.Err("mensaje con estilo: ${e}"),
+            }
+        },
+        "menu" => {
+            let x = json.get_int(req, "x").unwrap_or(0);
+            let y = json.get_int(req, "y").unwrap_or(0);
+            answer(ui.popup_menu_at(app.window, x, y, sections.demo_menu(app.fav)), "menú")
+        },
+        "share" => {
+            let text = need_string(req, "text")?;
+            answer(share_text(app, text), "compartir")
+        },
+        "clip_write" => {
+            let text = need_string(req, "text")?;
+            answer(ui.clipboard_write(text), "portapapeles")
+        },
+        "clip_read" => {
+            match (ui.clipboard_read()) {
+                Result.Ok(t) => Result.Ok(ok().field("text", t).render()),
+                Result.Err(e) => Result.Err("portapapeles: ${e}"),
+            }
+        },
+        "open_url" => {
+            let url = need_string(req, "url")?;
+            answer(ui.open_url(url), "abrir enlace")
+        },
+        "pick" => {
+            let o = ui.file_options();
+            match (ui.pick_files(o)) {
+                Result.Ok(paths) => Result.Ok(ok().field("files", picked_json(paths)).render()),
+                Result.Err(e) => Result.Err("selector de archivos: ${e}"),
+            }
+        },
+        "appearance" => {
+            let mode = need_string(req, "mode")?;
+            answer(set_appearance(app, mode), "apariencia")
+        },
+        "badge" => {
+            app.badge = json.get_int(req, "n").unwrap_or(0);
+            refresh_bars(app);
+            Result.Ok(ok().field("view", view_json(app)).render())
+        },
+        "hide_tabs" => {
+            app.tabs_hidden = !app.tabs_hidden;
+            let r = ui.hide_tab_bar(app.window, app.tabs_hidden);
+            match (r) {
+                Result.Ok(_) => Result.Ok(ok().field("view", view_json(app)).render()),
+                Result.Err(e) => {
+                    app.tabs_hidden = !app.tabs_hidden;
+                    Result.Err("ocultar la barra: ${e}")
+                },
+            }
+        },
+        "key_set" => {
+            let secret = need_string(req, "secret")?;
+            if (!app.system) {
+                app.fake_key = Option.Some(secret);
+                return Result.Ok(ok().render());
+            }
+            answer(keychain.set(KEY_SERVICE, KEY_ACCOUNT, secret), "llavero")
+        },
+        "key_get" => {
+            match (key_get(app)) {
+                Result.Ok(Option.Some(s)) => Result.Ok(ok().field("found", true).field("secret", s).render()),
+                Result.Ok(Option.None) => Result.Ok(ok().field("found", false).render()),
+                Result.Err(e) => Result.Err("llavero: ${e}"),
+            }
+        },
+        "key_delete" => {
+            if (!app.system) {
+                app.fake_key = Option.None;
+                return Result.Ok(ok().render());
+            }
+            match (keychain.delete(KEY_SERVICE, KEY_ACCOUNT)) {
+                Result.Ok(existed) => Result.Ok(ok().field("existed", existed).render()),
+                Result.Err(e) => Result.Err("llavero: ${e}"),
+            }
+        },
+        "notify_permission" => {
+            let answer = if (app.system) {
+                notify.request_permission().unwrap_or("unknown")
+            } else {
+                "granted"
+            };
+            Result.Ok(ok().field("permission", answer).render())
+        },
+        o if (o == "notify_now" || o == "notify_later") => {
+            app.notices = app.notices + 1;
+            var n = notify.message("RayNative", "Aviso número ${app.notices} desde std/notify.");
+            n.id = "rn-${app.notices}";
+            let r = if (!app.system) {
+                Result.Ok(n.id)
+            } else if (op == "notify_now") {
+                notify.show(n)
+            } else {
+                notify.schedule(n, notify.Trigger.After(10, false))
+            };
+            match (r) {
+                Result.Ok(id) => {
+                    app.badge = app.badge + 1;
+                    refresh_bars(app);
+                    Result.Ok(ok().field("id", id).field("view", view_json(app)).render())
+                },
+                Result.Err(e) => Result.Err("notificación: ${e}"),
+            }
+        },
+        "log" => {
+            eprint("raynative: page: " + json.get_string(req, "message").unwrap_or(""));
+            Result.Ok(ok().render())
+        },
+        _ => Result.Err("operación desconocida: ${op}"),
+    }
+}
+
+/// Takes the queued events for the page.
+pub fn drain(app: App) -> [string] {
+    let out = app.outbox;
+    app.outbox = [];
+    out
+}

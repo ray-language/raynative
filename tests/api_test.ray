@@ -1,0 +1,209 @@
+// The page protocol and the system events against the headless std/ui backend (system bars,
+// alerts, menus and the share sheet answer Ok there and trace `[ui] …`). The keychain and the
+// notifications stay in memory (`system = false`). Run with RAY_UI_BACKEND=headless (`make test`).
+
+import std/json;
+import std/ui;
+import api;
+import sections;
+from std/ui import UiEvent;
+
+fn fresh() -> api.App {
+    let w = ui.open_with("raynative test", "about:blank", ui.options(400, 800)).unwrap();
+    api.new_app(w, false)
+}
+
+fn call(app: api.App, body: string) -> json.Json {
+    let reply = api.handle(app, body);
+    let j = json.parse(reply).unwrap();
+    if (!json.get_bool(j, "ok").unwrap_or(false)) {
+        panic("not ok: ${body} -> ${reply}");
+    }
+    j
+}
+
+fn view_of(j: json.Json) -> json.Json {
+    json.member(j, "view").unwrap()
+}
+
+fn colors_of(v: json.Json) -> [string] {
+    var out: [string] = [];
+    for c in json.as_array(json.member(v, "colors").unwrap()).unwrap() {
+        out.push(json.as_string(c).unwrap());
+    }
+    out
+}
+
+fn ev(kind: string, tag: string) -> UiEvent {
+    UiEvent { kind: kind, window: 0, tag: tag }
+}
+
+/// The last queued `view` event, parsed.
+fn last_view(app: api.App) -> json.Json {
+    var found = json.Json.JNull;
+    for s in api.drain(app) {
+        let j = json.parse(s).unwrap();
+        if (json.get_string(j, "kind").unwrap_or("") == "view") {
+            found = j;
+        }
+    }
+    found
+}
+
+@test
+fn boot_takes_the_system_bars_headless() {
+    let app = fresh();
+    let j = call(app, `{"op":"boot"}`);
+    assert_eq(json.get_string(j, "version").unwrap(), api.VERSION);
+    assert(json.get_bool(j, "native_tabs").unwrap());
+    assert(json.get_bool(j, "native_nav").unwrap());
+    let v = view_of(j);
+    assert_eq(json.get_string(v, "section").unwrap(), "bars");
+    assert_eq(colors_of(v).len(), sections.COLORS.len());
+}
+
+@test
+fn tab_event_switches_section_and_clears_the_badge() {
+    let app = fresh();
+    let _b = call(app, `{"op":"badge","n":3}`);
+    assert_eq(app.badge, 3);
+    assert(api.on_event(app, ev("tab", "dialogs")));
+    assert_eq(app.section, "dialogs");
+    assert_eq(json.get_string(last_view(app), "title").unwrap(), "Diálogos");
+    assert(api.on_event(app, ev("tab", "alerts")));
+    assert_eq(app.badge, 0);
+    // An unknown tab is consumed but changes nothing.
+    assert(api.on_event(app, ev("tab", "nope")));
+    assert_eq(app.section, "alerts");
+}
+
+@test
+fn search_sort_add_and_reset_from_the_nav_bar() {
+    let app = fresh();
+    assert(api.on_event(app, ev("search", "ro")));
+    assert_eq(colors_of(last_view(app)), ["Rojo", "Rosa"]);
+    assert(api.on_event(app, ev("nav", "nav:sort-za")));
+    assert_eq(colors_of(last_view(app)), ["Rosa", "Rojo"]);
+    assert(api.on_event(app, ev("nav", "nav:reset")));
+    let v = last_view(app);
+    assert_eq(json.get_string(v, "query").unwrap(), "");
+    assert_eq(colors_of(v)[0], "Rojo");
+    assert(api.on_event(app, ev("nav", "nav:add")));
+    assert_eq(app.colors.len(), sections.COLORS.len() + 1);
+}
+
+@test
+fn detail_and_back() {
+    let app = fresh();
+    let j = call(app, `{"op":"detail"}`);
+    assert(json.get_bool(view_of(j), "detail").unwrap());
+    assert(api.on_event(app, ev("back", "")));
+    assert(!app.detail);
+    let _d = call(app, `{"op":"detail"}`);
+    assert(api.on_event(app, ev("nav", "nav:done")));
+    assert(!app.detail);
+}
+
+@test
+fn large_title_toggles() {
+    let app = fresh();
+    assert(app.large);
+    assert(api.on_event(app, ev("nav", "nav:large")));
+    assert(!app.large);
+}
+
+@test
+fn system_menu_choice_toggles_the_check_mark() {
+    let app = fresh();
+    let _m = call(app, `{"op":"menu","x":100,"y":200}`);
+    assert(api.on_event(app, ev("menu", "menu:fav")));
+    assert(app.fav);
+    var saw = false;
+    for s in api.drain(app) {
+        let j = json.parse(s).unwrap();
+        if (json.get_string(j, "kind").unwrap_or("") == "menu") {
+            assert_eq(json.get_string(j, "tag").unwrap(), "menu:fav");
+            assert(json.get_bool(j, "fav").unwrap());
+            saw = true;
+        }
+    }
+    assert(saw);
+}
+
+@test
+fn dialogs_answer_headless() {
+    let app = fresh();
+    // RAY_UI_ANSWER defaults to 0: the first button.
+    assert_eq(json.get_string(call(app, `{"op":"confirm"}`), "answer").unwrap(), "Borrar");
+    assert_eq(json.get_string(call(app, `{"op":"message"}`), "answer").unwrap(), "Guardar (0)");
+    let _a = call(app, `{"op":"alert"}`);
+    let _s = call(app, `{"op":"styled","style":"error"}`);
+}
+
+@test
+fn bad_requests_fail_politely() {
+    let app = fresh();
+    let r = json.parse(api.handle(app, `{"op":"haptic","kind":"boom"}`)).unwrap();
+    assert(!json.get_bool(r, "ok").unwrap());
+    let u = json.parse(api.handle(app, `{"op":"nope"}`)).unwrap();
+    assert_eq(json.get_string(u, "error").unwrap(), "operación desconocida: nope");
+    let s = json.parse(api.handle(app, `{"op":"select","section":"x"}`)).unwrap();
+    assert(!json.get_bool(s, "ok").unwrap());
+}
+
+@test
+fn haptics_share_and_clipboard() {
+    let app = fresh();
+    for k in [
+        "light",
+        "medium",
+        "heavy",
+        "soft",
+        "rigid",
+        "selection",
+        "success",
+        "warning",
+        "error"
+    ] {
+        let _h = call(app, `{"op":"haptic","kind":"${k}"}`);
+    }
+    let _s = call(app, `{"op":"share","text":"hola"}`);
+}
+
+@test
+fn keychain_roundtrip_in_memory() {
+    let app = fresh();
+    assert(!json.get_bool(call(app, `{"op":"key_get"}`), "found").unwrap());
+    let _s = call(app, `{"op":"key_set","secret":"abc"}`);
+    let g = call(app, `{"op":"key_get"}`);
+    assert_eq(json.get_string(g, "secret").unwrap(), "abc");
+    let _d = call(app, `{"op":"key_delete"}`);
+    assert(!json.get_bool(call(app, `{"op":"key_get"}`), "found").unwrap());
+}
+
+@test
+fn notifications_raise_the_tab_badge() {
+    let app = fresh();
+    let _n = call(app, `{"op":"notify_now"}`);
+    let l = call(app, `{"op":"notify_later"}`);
+    assert_eq(json.get_int(view_of(l), "badge").unwrap(), 2);
+    assert_eq(json.get_string(l, "id").unwrap(), "rn-2");
+}
+
+@test
+fn sections_describe_the_bars() {
+    let tabs = sections.tabs("4");
+    assert_eq(tabs.len(), 5);
+    assert_eq(tabs[4].badge, "4");
+    assert_eq(tabs[0].badge, "");
+    let bars = sections.nav("bars", false, true);
+    assert(bars.has_search);
+    assert_eq(bars.trailing.len(), 2);
+    assert_eq(bars.trailing[1].children.len(), 3);
+    let detail = sections.nav("bars", true, true);
+    assert(detail.back);
+    assert(!detail.large_title);
+    let menu = sections.demo_menu(true);
+    assert(menu[2].checked);
+    assert(!menu[3].enabled);
+}
