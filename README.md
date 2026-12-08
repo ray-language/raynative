@@ -35,7 +35,7 @@ make ios-lib        # tras cambiar el código: rehace la librería sin tocar el 
 
 ## Hallazgos de dogfood
 
-En `../findings/open/raynative-1.27.121.md`, re-medidos en `raynative-1.27.129.md`:
+En `../findings/closed/2026-12/raynative-1.27.121.md`, re-medidos en `raynative-1.27.129.md`:
 
 - **#520 ✅ [B]** `ray fmt` partía la cabecera de un `for` (`for ev in drain(\n app\n) {`) en vez
   de la línea larga de su cuerpo. Arreglado en 1.27.129: la cabecera vuelve a una línea.

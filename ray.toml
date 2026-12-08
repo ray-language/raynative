@@ -4,7 +4,7 @@ version = "0.1.0"
 license = "Apache-2.0"
 # The toolchain this app was built and measured with: the mobile system controls of
 # 1.27.117 (std/keychain on iOS) and 1.27.120 (tab bar, nav bar, alerts, system menu, share).
-# 1.27.129: re-measured (../findings/open/raynative-1.27.129.md): ray fmt keeps a for header
+# 1.27.129: re-measured (../findings/closed/2026-12/raynative-1.27.129.md): ray fmt keeps a for header
 # whole (#520), the MenuItem.icon doc covers sf: on iOS (#521).
 raylang = "1.27.129"
 
