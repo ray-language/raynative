@@ -29,15 +29,16 @@ make ios-lib        # tras cambiar el código: rehace la librería sin tocar el 
 
 | | |
 |---|---|
-| raylang | 1.27.121 |
+| raylang | 1.27.129 (medida con 1.27.121) |
 | Tests | 12/12 VM y nativo |
 | iPhone 17 Pro (iOS 27.2.1) | probada a mano (1 dic 2026): todo funciona; los iconos `sf:` salen en el menú y la nav bar; `message_styled` se ve igual que `message`, como dice su doc |
 
 ## Hallazgos de dogfood
 
-En `../findings/open/raynative-1.27.121.md`:
+En `../findings/open/raynative-1.27.121.md`, re-medidos en `raynative-1.27.129.md`:
 
-- **#520 [B]** `ray fmt` parte la cabecera de un `for` (`for ev in drain(\n app\n) {`) en vez de
-  la línea larga de su cuerpo, que deja igual.
-- **#521 [D]** La doc de `MenuItem.icon` dice que `sf:` solo vale en macOS, pero `popup_menu_at`
-  y `nav_bar` lo usan en iOS (con alternativas separadas por `|`, que tampoco menciona).
+- **#520 ✅ [B]** `ray fmt` partía la cabecera de un `for` (`for ev in drain(\n app\n) {`) en vez
+  de la línea larga de su cuerpo. Arreglado en 1.27.129: la cabecera vuelve a una línea.
+- **#521 ✅ [D]** La doc de `MenuItem.icon` decía que `sf:` solo valía en macOS, pero
+  `popup_menu_at` y `nav_bar` lo usan en iOS. La doc de 1.27.129 ya lo dice, con las alternativas
+  separadas por `|`.

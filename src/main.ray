@@ -35,9 +35,7 @@ fn main() -> int {
 
 /// Delivers the queued events to the page (`window.onNative(event)`).
 fn flush(app: api.App) {
-    for ev in api.drain(
-        app
-    ) {
+    for ev in api.drain(app) {
         if let Result.Err(err) = ui.eval_js(app.window, "window.onNative && window.onNative(" + ev + ")") {
             eprint("raynative: eval_js: " + err);
         }
